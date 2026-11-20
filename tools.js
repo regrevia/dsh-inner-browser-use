@@ -18,7 +18,7 @@ import { planOf, gather, sizeText, coreRows } from './media.js?m=2'
 import { around, decodePng, diffGrid, gridOf } from './pixels.js?v=1'
 import { dropLogin, listLogins, readLogin, saveLogin, signInsFor, vaultState } from './vault.js'
 import { readBrowserCookies, siteOf } from './chromecookies.js'
-import { readPage, renderPage, readArticle, readRelevant, readTabs, findOnPage, locate, locateFirst, FRAME_BASE, covering, contextFor, identityOf, sameThing, differs, labelSpot, selectSpot, selectHolds, bounds, pictures, clickInDom, writeInDom, REF_GONE } from './read.js?v=1'
+import { readPage, renderPage, readArticle, readRelevant, relevant, readTabs, findOnPage, locate, locateFirst, FRAME_BASE, covering, contextFor, identityOf, sameThing, differs, labelSpot, selectSpot, selectHolds, bounds, pictures, clickInDom, writeInDom, REF_GONE } from './read.js?v=1'
 import { brief as askBrief, recordRound, lastRoundNote, lastRound, markRound, MARK_STATUS } from './review.js?v=1'
 
 /**
@@ -2928,12 +2928,13 @@ export function sidecarTools(sidecar, refs, host = {}) { // ui-copy-ignore
     },
     {
       name: 'browser_view', // ui-copy-ignore
-      description: 'Read the sidecar browser: numbered controls and the words on screen. Numbers stay valid across reads and actions until the page navigates. Narrow it with mode (text, links, forms, full, map) and max_chars; ask for changed_only after an action to spend fewer tokens. Use map first on a page too big to read.',
+      description: 'Read the sidecar browser: numbered controls and the words on screen. Numbers stay valid across reads and actions until the page navigates. Narrow it with mode (text, links, forms, full, map), max_chars, or a query; ask for changed_only after an action to spend fewer tokens. Use map first on a page too big to read.',
       parameters: {
         type: 'object', // ui-copy-ignore
         properties: {
           mode: { type: 'string', enum: ['text', 'links', 'forms', 'full', 'map'], description: 'What to include. Default text: controls plus the visible words. map: a landmark summary of a big page — how many controls of each kind, the distinct ones with their numbers, and how many words there are, without the words.' },
-          max_chars: { type: 'integer', description: 'Character budget for the page text. Default 4600.' },
+          max_chars: { type: 'integer', description: 'Character budget for the whole read, words and control lines together. Default 4600.' },
+          query: { type: 'string', description: 'Only list the controls whose name carries these words. The count of the ones left out is printed above them, and every number still works; changed_only reports the whole page and ignores this.' },
           changed_only: { type: 'boolean', description: 'Only what changed since the last read.' },
         },
         additionalProperties: false,
@@ -2948,7 +2949,11 @@ export function sidecarTools(sidecar, refs, host = {}) { // ui-copy-ignore
         /* A site already known to be big opens as a map: a screen of landmarks
            first, words on request. The caller's own mode always wins. */
         const autoMap = args?.mode === undefined && args?.changed_only !== true && bigSite(learned)
-        const options = { mode: String(args?.mode ?? (autoMap ? 'map' : 'text')), maxChars: Number(args?.max_chars ?? 4600) }
+        /* The query narrows the list, not the page: the read keeps every
+           control so the next click still resolves, and only the lines shown
+           are filtered. */
+        const asked = String(args?.query ?? '').trim()
+        const options = { mode: String(args?.mode ?? (autoMap ? 'map' : 'text')), maxChars: Number(args?.max_chars ?? 4600), query: asked }
         /* Each chat keeps its own read state: a shared one let another chat's
            read replace this chat's baseline, so its numbers and its "what
            changed" answered about a page it never saw. */
@@ -2982,7 +2987,11 @@ export function sidecarTools(sidecar, refs, host = {}) { // ui-copy-ignore
           return `still ${where}${moved} — nothing changed since the last read; the numbers above still work${note}`
         }
         state.lastShape = JSON.stringify(options)
-        const said = withoutSeenAddress(page, read.url, renderPage(read, options))
+        const shown = asked === '' ? read : (() => {
+          const picked = relevant(Array.isArray(read.controls) ? read.controls : [], asked, { maxChars: options.maxChars })
+          return { ...read, controls: picked.controls, omitted: picked.omitted }
+        })()
+        const said = withoutSeenAddress(page, read.url, renderPage(shown, options))
         saidUrls.set(page, String(read.url ?? ''))
         return said + freshLine + note + (await pdfNote(page))
       }),
@@ -3660,7 +3669,7 @@ Not clicked: nothing of "${String(hit.name).slice(0, 60)}" is reachable. Call br
           /* The same page that reverts a choice made by number reverts one made
              by name, and it reverts it on its own render: three looks at 20ms
              reported "chose Pro in Plan" while the page held "free". Wait until
-             the value has stood still on its own, and stop the moment it moves. */
+             the vanow)has stood still on its own, and stop the moment it moves. */
           let now = await readHeld()
           let stood = 0
           const until = Date.now() + 900

@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readStateFor, SHOT_OUTPUT } from '../tools.js'
 import { readFileSync } from 'node:fs'
-import { blindSpots, bounds, clickInDom, covering, differs, pictures, renderPage, resolve, seed, snapshot, SELECTOR, writeInDom } from '../read.js'
+import { blindSpots, bounds, clickInDom, covering, differs, pictures, relevant, renderPage, resolve, seed, snapshot, SELECTOR, writeInDom } from '../read.js'
 
 test('a number whose control says the same words is still good', () => {
   assert.equal(differs({ name: 'Send' }, { name: 'Send' }), '')
@@ -102,12 +102,19 @@ test('a page of hundred rows does not spend the read on numbers alone', () => {
   const controls = Array.from({ length: 300 }, (_, at) => ({ ref: at + 1, kind: 'link', name: `row ${at + 1}`, view: true, href: '' }))
   const read = { url: 'https://example.com', title: 'rows', controls, text: 'the words that say what this page is' }
   const lean = renderPage(read)
-  assert.equal(lean.split('\n').filter((line) => /^\d+ \[/.test(line)).length, 140)
+  /* Three hundred rows of one shape are one line, so the read says how many
+     rows it covered rather than printing them: the range is what shows the
+     cap held, since it stops at the 140th ref and not the 300th. */
+  const folded = lean.split('\n').filter((line) => /^\d+-\d+ \[/.test(line))
+  assert.equal(folded.length, 1, 'the rows fold into one line')
+  assert.match(folded[0], /^1-140 \[link\] row 1 \.\. row 140 \(140 controls, one line\)$/)
   assert.match(lean, /… 160 more controls on this screen/)
   assert.match(lean, /the words that say what this page is/, 'the words survive the numbers')
   const whole = renderPage(read, { maxControls: 1000 })
   assert.doesNotMatch(whole, /more controls on this screen/)
-  assert.ok(whole.split('\n').filter((line) => /^\d+ \[/.test(line)).length > 140, 'more rows when the caller asks for them')
+  const longer = whole.split('\n').filter((line) => /^\d+-\d+ \[/.test(line))
+  assert.equal(longer.length, 1)
+  assert.match(longer[0], /^1-300 \[/, 'more rows when the caller asks for them')
 })
 
 test('the page-side scripts the browser runs are valid JavaScript', () => {
@@ -228,4 +235,151 @@ test('a picture inside a frame of the same site is still the page\'s picture', (
   assert.match(code, /where === null \|\| where === undefined/)
   const tools = readFileSync(new URL('../tools.js', import.meta.url), 'utf8')
   assert.match(tools, /\(inside an embedded frame\)/)
+})
+
+/* ---------------------------------------------------------------- budget */
+
+test('a page of long control names cannot spend the read on names alone', () => {
+  /* The rows fold when they repeat, so distinct names are what runs away: a
+     hundred buttons of different words used to print every one of them and
+     push the page's own text off the end of the budget. */
+  const controls = Array.from({ length: 140 }, (_, at) => ({ ref: at, kind: 'button', name: `Widget number ${at} in the catalogue of spring items`, value: '', view: true }))
+  const read = { url: 'https://shop.test/list', title: 'Catalogue', controls, text: 'Spring catalogue.', textChars: 16 }
+  /** @param {any} options - read options. @returns {string} the projection. */
+  const shown = (options) => renderPage(read, options)
+  for (const maxChars of [600, 2000, 4600]) {
+    const out = shown({ maxChars })
+    assert.ok(out.length <= maxChars + 60, `${maxChars} -> ${out.length}`)
+    assert.match(out, /Spring catalogue\./, 'the words survive the numbers')
+    assert.match(out, /more controls do not fit in this read/)
+    /* The count is the rest of the window, not a rounding: 140 rows are there. */
+    const said = Number((out.match(/… (\d+) more controls do not fit/) ?? [])[1])
+    const printed = (out.match(/^\d+ \[btn\]/gm) ?? []).length
+    assert.equal(printed + said, 140, `${printed} + ${said}`)
+  }
+})
+
+test('a read never stops in the middle of a word', () => {
+  /* The words are what overruns: forty whole sentences cannot be squeezed
+     into the budget, so the read has to stop somewhere. Cutting at the
+     character would hand back half a word nobody can use. */
+  const text = Array.from({ length: 40 }, (_, at) => `Sentence number ${at} says the catalogue opens on Monday morning.`).join('\n\n')
+  const read = { url: 'https://shop.test/list', title: 'Catalogue', controls: [], text, textChars: text.length }
+  const out = renderPage(read, { maxChars: 700 })
+  assert.ok(out.length <= 760, `len ${out.length}`)
+  const last = out.split('\n').at(-1)
+  assert.match(last, /^… \(cut at 700 characters\)$/)
+  /* Every line before the note is whole: the read backs up to a line end
+     instead of handing back half a word nobody can use. */
+  const body = out.split('\n').slice(2, -2)
+  assert.ok(body.length >= 5, `body ${body.length}`)
+  assert.ok(body.every((line) => line === '' || /[.!?]$/.test(line)), body.at(-1))
+})
+
+/* ----------------------------------------------------------------- query */
+
+test('a query lists only the controls it matched and says how many it left out', () => {
+  const controls = Array.from({ length: 60 }, (_, at) => ({ ref: at, kind: at % 2 === 0 ? 'button' : 'link', name: at % 2 === 0 ? `Add to cart ${at}` : `Shipping policy ${at}`, value: '', view: true }))
+  const read = { url: 'https://shop.test/c', title: 'Catalogue', controls, text: 'A shop.', textChars: 7 }
+  const picked = relevant(controls, 'cart', { maxChars: 4600 })
+  assert.equal(picked.controls.length, 30)
+  assert.equal(picked.omitted, 30)
+  /* The numbers are the page's numbers: a filter that renumbers would make
+     every click after it land on the wrong control. */
+  assert.equal(picked.controls[0].ref, 0)
+  assert.equal(picked.controls[1].ref, 2)
+  const out = renderPage({ ...read, controls: picked.controls, omitted: picked.omitted }, { maxChars: 4600 })
+  assert.match(out, /… 30 controls do not carry the words asked for/)
+  assert.match(out, /^0 \[btn\] Add to cart 0$/m)
+  assert.doesNotMatch(out, /Shipping policy/)
+})
+
+test('a query the page never answers still lists a way back', () => {
+  const controls = Array.from({ length: 8 }, (_, at) => ({ ref: at, kind: 'button', name: `Add to cart ${at}`, value: '', view: true }))
+  const picked = relevant(controls, 'quantum chromodynamics', { maxChars: 4600 })
+  /* One row stays so the answer is a page with a control, not a blank read;
+     the note says the rest exist so nothing looks missing. */
+  assert.equal(picked.controls.length, 1)
+  assert.equal(picked.omitted, 7)
+  const out = renderPage({ url: 'https://shop.test/c', title: 'Catalogue', controls: picked.controls, omitted: picked.omitted, text: 'A shop.', textChars: 7 }, { maxChars: 4600 })
+  assert.match(out, /… 7 controls do not carry the words asked for/)
+  assert.match(out, /browser_view without query lists them/)
+})
+
+test('no query is no filter', () => {
+  const controls = Array.from({ length: 8 }, (_, at) => ({ ref: at, kind: 'button', name: `Item ${at}`, value: '', view: true }))
+  const picked = relevant(controls, '', { maxChars: 4600 })
+  assert.equal(picked.controls.length, 8)
+  assert.equal(picked.omitted, 0)
+  const out = renderPage({ url: 'https://shop.test/c', title: 'C', controls, omitted: 0, text: '', textChars: 0 }, { maxChars: 4600 })
+  assert.doesNotMatch(out, /do not carry the words/)
+})
+
+test('rows that count up but are not neighbours are not one line', () => {
+  /* A folded line says "these neighbours are the same shape, in order". Two
+     rows numbered row 1 and row 2 that sit at refs 0 and 40 are not
+     neighbours: folding them would print a range that skips the thirty-eight
+     controls in between. */
+  const controls = Array.from({ length: 20 }, (_, at) => ({ ref: at * 40, kind: 'link', name: `row ${at + 1}`, value: '', view: true }))
+  const read = { url: 'https://example.com', title: 'rows', controls, text: 'a page', textChars: 6 }
+  const out = renderPage(read)
+  assert.doesNotMatch(out, /controls, one line/)
+  assert.equal((out.match(/^\d+ \[link\] row \d+$/gm) ?? []).length, 20)
+})
+
+test('rows that count up in a broken order are not one line', () => {
+  const names = ['row 1', 'row 2', 'row 3', 'row 4', 'row 5', 'row 6', 'row 7', 'row 8', 'row 10', 'row 11']
+  const controls = names.map((name, at) => ({ ref: at, kind: 'link', name, value: '', view: true }))
+  const out = renderPage({ url: 'https://example.com', title: 'rows', controls, text: 'a page', textChars: 6 })
+  /* The first eight are a run; the gap at 9 stops it, and the pair after it
+     is too short to spend a line on. */
+  const folded = out.split('\n').filter((line) => /controls, one line/.test(line))
+  assert.equal(folded.length, 1)
+  assert.match(folded[0], /^0-7 \[link\] row 1 \.\. row 8 \(8 controls, one line\)$/)
+  assert.match(out, /^8 \[link\] row 10$/m)
+  assert.match(out, /^9 \[link\] row 11$/m)
+})
+
+test('a run of numbers is one kind of control, not two', () => {
+  /* Ten controls counted 1 to 10 but alternating between a button and a
+     link are not one line: the fold says "these are the same shape", and a
+     click that needs a button cannot be told from a link by a range. */
+  const controls = Array.from({ length: 10 }, (_, at) => ({ ref: at, kind: at % 2 === 0 ? 'button' : 'link', name: `row ${at + 1}`, value: '', view: true }))
+  const out = renderPage({ url: 'https://example.com', title: 'rows', controls, text: 'a page', textChars: 6 })
+  assert.doesNotMatch(out, /controls, one line/)
+})
+
+test('a run that changes its word starts again', () => {
+  const controls = Array.from({ length: 16 }, (_, at) => ({ ref: at, kind: 'link', name: `${at < 8 ? 'row' : 'item'} ${(at % 8) + 1}`, value: '', view: true }))
+  const out = renderPage({ url: 'https://example.com', title: 'rows', controls, text: 'a page', textChars: 6 })
+  const folded = out.split('\n').filter((line) => /controls, one line/.test(line))
+  assert.equal(folded.length, 2)
+  assert.match(folded[0], /^0-7 \[link\] row 1 \.\. row 8 \(8 controls, one line\)$/)
+  assert.match(folded[1], /^8-15 \[link\] item 1 \.\. item 8 \(8 controls, one line\)$/)
+})
+
+test('a run whose word changes at the number is two runs, not one', () => {
+  /* The number keeps counting across the change of word, so only the word
+     tells the two stretches apart: row 1..row 8 then item 9..item 16 is not
+     one line, because "row 1 .. item 16" would name a range that never
+     existed. */
+  const names = [...Array.from({ length: 8 }, (_, at) => `row ${at + 1}`), ...Array.from({ length: 8 }, (_, at) => `item ${at + 9}`)]
+  const controls = names.map((name, at) => ({ ref: at, kind: 'link', name, value: '', view: true }))
+  const out = renderPage({ url: 'https://example.com', title: 'rows', controls, text: 'a page', textChars: 6 })
+  const folded = out.split('\n').filter((line) => /controls, one line/.test(line))
+  assert.equal(folded.length, 2, out)
+  assert.match(folded[0], /^0-7 \[link\] row 1 \.\. row 8 /)
+  assert.match(folded[1], /^8-15 \[link\] item 9 \.\. item 16 /)
+})
+
+test('a query with more matches than fit still prints a page within its budget', () => {
+  const controls = Array.from({ length: 60 }, (_, at) => ({ ref: at, kind: 'button', name: `Add to cart item number ${at} of the spring catalogue`, value: '', view: true }))
+  const picked = relevant(controls, 'cart', { maxChars: 700 })
+  /* Every control matched, and they still cost more than the budget allows:
+     the lines stop, and the count says how many were left out. */
+  assert.ok(picked.controls.length > 1, `kept ${picked.controls.length}`)
+  assert.ok(picked.controls.length < 60, `kept ${picked.controls.length}`)
+  assert.equal(picked.omitted, 60 - picked.controls.length)
+  const cost = picked.controls.reduce((sum, one) => sum + one.name.length + one.kind.length + 8, 0)
+  assert.ok(cost <= 700, `cost ${cost}`)
 })

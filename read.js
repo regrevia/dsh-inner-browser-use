@@ -1496,6 +1496,17 @@ function fold(word) {
 
 /** How often a term may occur before it stops adding meaning. */
 const SATURATION = 1.5
+/* A heading is the page's own words, so it can be any length; a trail long
+   enough to be a paragraph is not a trail. */
+const TRAIL_CAP = 200
+/* Below this a passage says less than the line that announces it. */
+const PASSAGE_FLOOR = 40
+/* How long a section name may print before it is cut like a passage: a
+   heading is a label, and a page can put a paragraph where one belongs. */
+const HEADING_CAP = 120
+/* Two or three similar buttons are three separate decisions; a run this long
+   is a list the page generated, and one line says it. */
+const RUN_FLOOR = 8
 
 /**
  * A passage short enough to show when nothing answers: one sentence or so,
@@ -1683,11 +1694,34 @@ export function evidence(blocks, query, options = {}) {
        repeat of one already picked — the answer is complete. */
     if (best < 0 || bestValue <= 0) break
     const pick = left.splice(best, 1)[0]
-    const heading = pick.heading !== lastHeading && pick.heading !== '' ? pick.heading.length + 8 : 0
-    if (used + pick.text.length + heading > ceiling && chosen.length > 0) break
-    lastHeading = pick.heading
-    used += pick.text.length + heading
-    chosen.push(pick)
+    /* One passage is a trail, not a document: a paragraph of sixty thousand
+       characters is one sentence's worth of answer with a page wrapped around
+       it, and it must not become the whole reply just because it matched. */
+    const cut = pick.text.length > TRAIL_CAP ? `${pick.text.slice(0, TRAIL_CAP - 1)}…` : pick.text
+    /* A heading is worth a line, not a budget: a page can name its section in
+       nine hundred characters, and printing that to introduce one sentence
+       costs more than the sentence. Under the floor the heading goes and the
+       passage it was introducing stays. */
+    const room = Math.max(0, ceiling - used)
+    /* A section name is a label, so a label's length is the most it prints at;
+       a page that fills its heading with a paragraph does not get to spend the
+       read on it. */
+    const named = pick.heading !== lastHeading && pick.heading !== ''
+    let shown = named ? (pick.heading.length > HEADING_CAP ? `${pick.heading.slice(0, HEADING_CAP - 1)}…` : pick.heading) : pick.heading
+    let heading = named ? shown.length + 8 : 0
+    if (heading > room - PASSAGE_FLOOR) { shown = ''; heading = 0 }
+    let text = cut
+    if (text.length + heading > room) {
+      /* The first passage is always printed: an answer that arrives empty reads
+         as a page with nothing on it. It is cut to the budget instead of
+         overrunning it, and a later one that will not fit ends the read. */
+      if (chosen.length > 0) break
+      text = room > heading ? cut.slice(0, room - heading) : ''
+      if (text === '') { shown = ''; heading = 0; text = room >= 1 ? cut.slice(0, room) : cut }
+    }
+    lastHeading = shown
+    used += text.length + heading
+    chosen.push({ ...pick, heading: shown, text })
   }
   chosen.sort((a, b) => a.at - b.at || a.step - b.step)
   return { rows: chosen.map((one) => ({ text: one.text, heading: one.heading, at: one.at, step: one.step })), total: blocks.length, matched: chosen.length }
@@ -1952,6 +1986,87 @@ function sigilOf(control) {
 }
 
 /**
+ * Print numbered controls, folding a long run of them into one line.
+ *
+ * A page that generates its list — a hundred rows, forty "Add to cart" — would
+ * otherwise spend the whole read on the numbering, and the caller learns
+ * nothing from the fortieth line that the first did not say. Only a run that is
+ * demonstrably regular is folded: same kind, consecutive numbers, one name with
+ * only a trailing count changing. Two or three similar buttons are two or three
+ * separate decisions and stay on their own lines.
+ * @param {Array<{control: any, text: string}>} items - rendered controls, in page order.
+ * @returns {string[]} one line per control, or one line per folded run.
+ */
+export function controlLines(items) {
+  const fail = (list) => list.map((one) => one.text)
+  if (!Array.isArray(items) || items.length < RUN_FLOOR) return fail(Array.isArray(items) ? items : [])
+  const out = []
+  let run = []
+  const flush = () => {
+    if (run.length >= RUN_FLOOR) {
+      const first = run[0].control
+      const last = run[run.length - 1].control
+      out.push(`${first.ref}-${last.ref} [${sigilOf(first)}] ${first.name} .. ${last.name} (${String(run.length)} controls, one line)`)
+    } else out.push(...fail(run))
+    run = []
+  }
+  const tail = /^(.*?)(\d+)$/
+  for (const item of items) {
+    const name = String(item.control?.name ?? '').trim()
+    const said = tail.exec(name)
+    if (said === null) { flush(); out.push(item.text); continue }
+    const previous = run[run.length - 1]
+    if (previous !== undefined) {
+      const before = tail.exec(String(previous.control.name ?? '').trim())
+      const same = String(previous.control.kind ?? '') === String(item.control.kind ?? '')
+        && Number(item.control.ref) === Number(previous.control.ref) + 1
+        && before !== null && before[1] === said[1]
+        && Number(said[2]) === Number(before[2]) + 1
+      if (!same) flush()
+    }
+    run.push(item)
+  }
+  flush()
+  return out
+}
+
+/**
+ * Keep the controls a query is about, and drop the rest of the numbering.
+ *
+ * A read of a page that answers a question in its words still carries every
+ * control on the screen, and the ones the question never mentioned are the
+ * cheapest thing to leave out: their numbers keep working, so nothing is lost
+ * but the line. The budget is a character count, not a line count, because what
+ * costs is what is printed.
+ * @param {any[]} controls - every control the read numbered.
+ * @param {string} query - what was asked.
+ * @param {{maxChars?: number}} [options] - the read's own ceiling.
+ * @returns {{controls: any[], omitted: number}} the ones to print, and how many were left out.
+ */
+export function relevant(controls, query, options = {}) {
+  const all = Array.isArray(controls) ? controls : []
+  const said = new Set(terms(query))
+  if (all.length === 0 || said.size === 0) return { controls: all, omitted: 0 }
+  const ceiling = Math.max(200, Math.min(24_000, Number(options.maxChars ?? 4000)))
+  const rows = []
+  let used = 0
+  for (const control of all) {
+    const name = String(control?.name ?? '')
+    const role = String(control?.kind ?? '')
+    const cost = role.length + name.length + 8
+    const nameWords = terms(name)
+    const hit = nameWords.some((term) => said.has(term))
+    /* The first line is always printed: an empty list would read as a page
+       with nothing on it, whatever the numbers say. */
+    if (!hit && rows.length > 0) continue
+    if (used + cost > ceiling && rows.length > 0) continue
+    used += cost
+    rows.push(control)
+  }
+  return { controls: rows.length === 0 ? all : rows, omitted: all.length - rows.length }
+}
+
+/**
  * Render a read as compact text, controls first, then the viewport's words.
  * @param {{url: string, title: string, text: string, textChars: number, scroll?: any, focused?: any, controls: any[]}} read - page read.
  * @param {{mode?: string, maxChars?: number}} [options] - how it was read.
@@ -2014,7 +2129,16 @@ export function renderPage(read, options = {}) {
     }
   }
   const repeated = (control) => tally.get(`${sigilOf(control)}|${control.name}|${control.checked ? 1 : 0}`)
+  const say = (control) => {
+    let line = `${control.ref} [${sigilOf(control)}] ${control.name === '' ? '(unnamed)' : control.name}`
+    if (control.kind === 'checkbox' || control.kind === 'radio') line += control.checked ? ' (checked)' : ' (unchecked)'
+    else if (control.value !== '' && control.value !== control.name) line += ` = ${control.value}`
+    if (control.disabled) line += ' (disabled)'
+    if (mode === 'links' && control.href !== '') line += ` → ${control.href}`
+    return line
+  }
   const done = new Set()
+  const items = []
   for (const control of listed) {
     const group = mode === 'text' ? repeated(control) : undefined
     if (group !== undefined && group.count > 2) {
@@ -2023,13 +2147,31 @@ export function renderPage(read, options = {}) {
       lines.push(`${control.ref} [${sigilOf(control)}] ${control.name === '' ? '(unnamed)' : control.name} ×${group.count}`)
       continue
     }
-    let line = `${control.ref} [${sigilOf(control)}] ${control.name === '' ? '(unnamed)' : control.name}`
-    if (control.kind === 'checkbox' || control.kind === 'radio') line += control.checked ? ' (checked)' : ' (unchecked)'
-    else if (control.value !== '' && control.value !== control.name) line += ` = ${control.value}`
-    if (control.disabled) line += ' (disabled)'
-    if (mode === 'links' && control.href !== '') line += ` → ${control.href}`
-    lines.push(line)
+    items.push({ control, text: say(control) })
   }
+  /* The control lines share one budget with the words: a page of long labels
+     is not allowed to spend the read on names and leave the text out, and a
+     read that drops a control says the number still works, so a ref past the
+     listed window is not read as "this page has no such button". */
+  /* A query is a filter, and a filter nobody can see is a page that looks
+     short: the count says how many rows the words left out, and that their
+     numbers still work. */
+  if (Number(read.omitted ?? 0) > 0) lines.push(`… ${String(read.omitted)} controls do not carry the words asked for and are not listed — every one of their numbers still works: browser_view without query lists them`)
+  const room = Math.max(600, maxChars)
+  let spent = 0
+  for (const one of lines) spent += one.length + 1
+  let named = 0
+  let left = 0
+  for (const line of controlLines(items)) {
+    if (named > 0 && spent + line.length + 1 > room - 400) {
+      left += 1
+      continue
+    }
+    lines.push(line)
+    spent += line.length + 1
+    named += 1
+  }
+  if (left > 0) lines.push(`… ${left} more controls do not fit in this read — every one of their numbers still works: browser_find for one by name, or a larger max_chars`)
   if (hidden > 0 && mode !== 'links' && mode !== 'forms') lines.push(`… ${hidden} more controls off screen`)
   if (shown.length > listed.length) lines.push(`… ${shown.length - listed.length} more controls on this screen — browser_scroll, or ask for mode links or forms`)
   /* Describing a control costs a box and a style pass; numbering it costs a map
@@ -2113,7 +2255,14 @@ export function renderPage(read, options = {}) {
   if (read.scroll && read.scroll.height > read.scroll.viewport + 40) {
     lines.push(`scroll ${read.scroll.y}/${read.scroll.height - read.scroll.viewport}`)
   }
-  return lines.join('\n').slice(0, Math.max(600, maxChars) + 600)
+  const out = lines.join('\n')
+  const ceiling = Math.max(600, maxChars)
+  if (out.length <= ceiling) return out
+  /* Cutting a token in half spends characters on a word nobody can use: stop
+     at the last whole line and say where the read stopped. */
+  const head = out.slice(0, ceiling)
+  const at = head.lastIndexOf('\n')
+  return `${at > 0 ? head.slice(0, at) : head}\n… (cut at ${ceiling} characters)`
 }
 
 /** A ref that was valid on the previous read and is no longer here. */

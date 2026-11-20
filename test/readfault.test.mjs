@@ -154,9 +154,39 @@ test('evidence keeps the sentence that answers and drops the menu', () => {
 test('evidence never spends more characters than it was given', () => {
   const blocks = Array.from({ length: 30 }, (_, i) => ({ h: 'Part', t: `Refund rule number ${i + 1} says the money comes back within 30 days, always.`, d: 0 }))
   const picked = evidence(blocks, 'refund within 30 days', { maxChars: 240 })
-  const used = picked.rows.reduce((sum, row) => sum + row.text.length, 0)
+  const used = picked.rows.reduce((sum, row) => sum + row.heading.length + row.text.length, 0)
   assert.ok(used <= 240, `used ${used}`)
   assert.ok(picked.rows.length >= 1)
+})
+
+test('one block the size of a book still costs only the budget', () => {
+  /* Small blocks cannot catch a read that spends the whole passage: the
+     arithmetic never has to clamp one. A single enormous paragraph does. */
+  const picked = evidence([{ h: 'Refunds', t: `refund ${'x'.repeat(60_000)}`, d: 0, q: 0.5 }], 'refund', { maxChars: 2000 })
+  const used = picked.rows.reduce((sum, row) => sum + row.heading.length + row.text.length, 0)
+  assert.ok(used <= 2000, `used ${used}`)
+  assert.equal(picked.rows.length, 1)
+})
+
+test('a heading that is a paragraph is cut to a label, not carried whole', () => {
+  /* A heading long enough to fill the read is not a heading: it gets the
+     label's allowance, so the passage it names is still paid for. */
+  const picked = evidence([{ h: 'H'.repeat(900), t: 'Refunds are accepted within 30 days of purchase.', d: 0, q: 0.9 }], 'refund', { maxChars: 400 })
+  assert.equal(picked.rows.length, 1)
+  assert.ok(picked.rows[0].heading.length <= 120, `heading ${picked.rows[0].heading.length}`)
+  assert.match(picked.rows[0].text, /30 days/)
+})
+
+test('a heading that fits the read is still cut to a label', () => {
+  /* The heading above is so long that the floor drops it entirely, which would
+     pass with no cap at all. This one is short enough to be printed, so the
+     only thing that can shorten it is the label allowance itself. */
+  const h = `Refund policy ${'and returns '.repeat(30)}`.trim()
+  const picked = evidence([{ h, t: 'Refunds are accepted within 30 days of purchase.', d: 0, q: 0.9 }], 'refund', { maxChars: 2000 })
+  assert.equal(picked.rows.length, 1)
+  assert.ok(picked.rows[0].heading.length <= 120, `heading ${picked.rows[0].heading.length} of ${h.length}`)
+  assert.ok(picked.rows[0].heading.length > 0, 'the heading is still printed')
+  assert.match(picked.rows[0].text, /30 days/)
 })
 
 test('evidence picks sentences that add something, not the same one twice', () => {
