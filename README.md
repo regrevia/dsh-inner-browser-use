@@ -146,16 +146,15 @@ Screenshots are the only thing written outside the profile:
 ## Install
 
 ```bash
-git clone https://github.com/regrevia/dsh-inner-browser-use
-dsh plugin --profile desktop add dsh-inner-browser-use
+dsh plugin --profile desktop add dsh-inner-browser-use   # desktop app
+dsh plugin --profile web add dsh-inner-browser-use       # dsh web
 ```
 
-In the app: **Plugins → Install from folder**, and pick the clone. To install the packed
-tarball instead, build it from that directory and install the file:
+In the app: **Plugins → Install from folder**, and pick a clone of this repository. To
+install a packed tarball instead, run `npm pack` in that clone and install the file:
 
 ```bash
-npm pack                                  # writes dsh-inner-browser-use-0.16.0.tgz
-dsh plugin --profile desktop add dsh-inner-browser-use
+dsh plugin --profile desktop add ./dsh-inner-browser-use-0.47.101.tgz
 ```
 
 The plugin appears under **Plugins** as *Background browser*. It needs Google Chrome or
