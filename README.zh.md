@@ -131,7 +131,7 @@ dsh plugin --profile desktop add dsh-inner-browser-use
 
 ```bash
 npm pack                                  # 得到 dsh-inner-browser-use-0.12.1.tgz
-dsh plugin install ./dsh-inner-browser-use-0.12.1.tgz
+dsh plugin --profile desktop add dsh-inner-browser-use
 ```
 
 装好后在 **插件** 里显示为 *后台浏览器*。机器上要有 Google Chrome 或 Chromium，细节见

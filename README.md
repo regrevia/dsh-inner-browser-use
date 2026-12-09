@@ -155,7 +155,7 @@ tarball instead, build it from that directory and install the file:
 
 ```bash
 npm pack                                  # writes dsh-inner-browser-use-0.16.0.tgz
-dsh plugin install ./dsh-inner-browser-use-0.16.0.tgz
+dsh plugin --profile desktop add dsh-inner-browser-use
 ```
 
 The plugin appears under **Plugins** as *Background browser*. It needs Google Chrome or
