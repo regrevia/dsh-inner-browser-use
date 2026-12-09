@@ -147,7 +147,7 @@ Screenshots are the only thing written outside the profile:
 
 ```bash
 git clone https://github.com/regrevia/dsh-inner-browser-use
-dsh plugin install /path/to/dsh-inner-browser-use
+dsh plugin --profile desktop add dsh-inner-browser-use
 ```
 
 In the app: **Plugins → Install from folder**, and pick the clone. To install the packed

@@ -124,7 +124,7 @@ profile 之外只写一样东西：`~/.dsh-inner-browser-use/screenshots/` 里�
 
 ```bash
 git clone https://github.com/regrevia/dsh-inner-browser-use
-dsh plugin install /path/to/dsh-inner-browser-use
+dsh plugin --profile desktop add dsh-inner-browser-use
 ```
 
 在应用里走 **插件 → 从文件夹安装**，选这个仓库目录。要装打包好的 tgz，就在该目录里打一个再装：
