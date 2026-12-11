@@ -150,12 +150,7 @@ dsh plugin --profile desktop add dsh-inner-browser-use   # desktop app
 dsh plugin --profile web add dsh-inner-browser-use       # dsh web
 ```
 
-In the app: **Plugins → Install from folder**, and pick a clone of this repository. To
-install a packed tarball instead, run `npm pack` in that clone and install the file:
-
-```bash
-dsh plugin --profile desktop add ./dsh-inner-browser-use-0.47.101.tgz
-```
+In the app: **Plugins → Install from folder**, and pick a clone of this repository.
 
 The plugin appears under **Plugins** as *Background browser*. It needs Google Chrome or
 Chromium on the machine; see [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md).

@@ -127,12 +127,7 @@ dsh plugin --profile desktop add dsh-inner-browser-use   # 桌面版
 dsh plugin --profile web add dsh-inner-browser-use       # dsh web
 ```
 
-在应用里走 **插件 → 从文件夹安装**，选这个仓库的克隆目录。要装打包好的 tgz，就在该目录里
-打一个再装：
-
-```bash
-dsh plugin --profile desktop add ./dsh-inner-browser-use-0.47.101.tgz
-```
+在应用里走 **插件 → 从文件夹安装**，选这个仓库的克隆目录。
 
 装好后在 **插件** 里显示为 *后台浏览器*。机器上要有 Google Chrome 或 Chromium，细节见
 [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md)。
