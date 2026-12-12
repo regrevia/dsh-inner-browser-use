@@ -180,6 +180,16 @@ node --test test/*.test.mjs
 
 服务端那一半是零依赖 ESM，页面那一半是运行时加载的客户端模块，都不需要构建。
 
+## 同一作者的其它插件
+
+这里发布的其它 DSH 插件与各自的安装行：<https://regrevia.com/plugins/>
+
+想把看得见和能动手的一整套一次装齐，一条命令带四个（`envoy-dsh`、`oxrail-dsh`、`dsh-unlag`、`dsh-inner-browser-use`）：
+
+```bash
+dsh plugin --profile desktop add dsh-regrevia
+```
+
 ## 许可
 
 MIT © regrevia

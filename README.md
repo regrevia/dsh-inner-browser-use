@@ -232,6 +232,16 @@ node --test test/*.test.mjs
 The server half is zero-dependency ESM, the page half is a client module loaded at runtime.
 Neither has a build step.
 
+## More from the same author
+
+Other DSH plugins published here, each with its install line: <https://regrevia.com/plugins/>
+
+If what you want is the whole seeing-and-acting set at once, one install brings four of them (`envoy-dsh`, `oxrail-dsh`, `dsh-unlag`, `dsh-inner-browser-use`):
+
+```bash
+dsh plugin --profile desktop add dsh-regrevia
+```
+
 ## License
 
 MIT © regrevia
