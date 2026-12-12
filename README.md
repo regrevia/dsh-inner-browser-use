@@ -232,6 +232,10 @@ node --test test/*.test.mjs
 The server half is zero-dependency ESM, the page half is a client module loaded at runtime.
 Neither has a build step.
 
+## Listing
+
+This project authorises [DSH Plugin](https://dsh-plugin.org/) to list this repository and show plugin information there.
+
 ## More from the same author
 
 Other DSH plugins published here, each with its install line: <https://regrevia.com/plugins/>
